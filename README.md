@@ -18,4 +18,14 @@ Extract the portable release to a writable folder. Run the executable, select a 
 Build installation overlays files and may leave obsolete files. Downgrades may be incompatible with saves. Cache hashes do not establish engine compatibility. Only cache operations support cancellation. Experimental graphics components are not official DLSS 5 support. Neo is deferred. Windows runtime validation is incomplete. See validation notes before publishing.
 
 ## Licence
-No licence has been selected by the project owner. Public distribution and reuse terms must be settled before publication; see LICENSE-DECISION.md.
+## Licence
+
+Larpcity Launcher & Updater is licensed under the GNU General Public License v3.0 (GPL-3.0).
+
+Users are free to inspect, modify and redistribute the software in accordance with the licence terms.
+
+See the [LICENSE](LICENSE) file for full details.
+
+Third-party software, proprietary NVIDIA components and external utilities remain subject to their respective licences.
+
+Larpcity Launcher & Updater is an independent community project and is not officially affiliated with Larpcity or NVIDIA.
