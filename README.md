@@ -8,6 +8,9 @@ Independent community utility for Larpcity on Windows x64. **v2.6.1 public previ
 - Shader cache inventory and cleanup with cooperative cancellation and gradient progress.
 - Standard DLSS DLL inspection, swap and restore; experimental DLSS 5 kit management and optional DLSS Nexus download.
 
+<img width="723" height="973" alt="image" src="https://github.com/user-attachments/assets/bbdc5d79-f800-4480-ab77-00733675f359" />
+
+
 ## Getting started
 Extract the portable release to a writable folder. Run the executable, select a backup directory outside the game installation, and select the existing Larpcity installation. Keep **Ask before updating** enabled if you want individual approval. Close the game before modifications. Keep independent backups of important saves. The launcher remembers the backup location in `LarpcityLauncherUpdater.ini` beside the executable. No installation or automatic startup registration is required.
 
@@ -17,7 +20,6 @@ Extract the portable release to a writable folder. Run the executable, select a 
 ## Preview limitations
 Build installation overlays files and may leave obsolete files. Downgrades may be incompatible with saves. Cache hashes do not establish engine compatibility. Only cache operations support cancellation. Experimental graphics components are not official DLSS 5 support. Neo is deferred. Windows runtime validation is incomplete. See validation notes before publishing.
 
-## Licence
 ## Licence
 
 Larpcity Launcher & Updater is licensed under the GNU General Public License v3.0 (GPL-3.0).
