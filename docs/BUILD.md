@@ -1,18 +1,22 @@
-# Build and test
-Source files are intentionally kept together at repository root: this is a single Go main package with Windows-specific code and a linked icon resource. No external Go modules are required. Go 1.23.2 was used for the preparation check. The v2.6.20 source ZIP includes the fonts. For a Git checkout missing the ignored TTF files, obtain the original Barlow archive and import the five required static TTFs before building. From the repository root in PowerShell:
+# Build and test on Windows x64
+
+The repository contains a single Go main package, the Windows icon resource and five Barlow font files. The release build used Go 1.27.5 on Windows amd64. No external Go modules are required. Run these commands in PowerShell at the repository root.
 
 ```powershell
-.\scripts\import-fonts.ps1 -Archive "C:\path\to\Barlow,Barlow_Condensed.zip"
-```
-
-Then build:
-
-```powershell
-$env:GO111MODULE='off'
-$env:GOOS='windows'
-$env:GOARCH='amd64'
-$env:CGO_ENABLED='0'
+$env:GO111MODULE = 'off'
+$env:GOOS = 'windows'
+$env:GOARCH = 'amd64'
+$env:CGO_ENABLED = '0'
+go test .
+if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
 go build -trimpath -ldflags '-H windowsgui -s -w' -o LarpcityLauncherUpdater-v2.6.20.exe .
 ```
 
-Run `go test` with GO111MODULE=off on Windows, or use `bash scripts/test-portable.sh` on Linux. The portable tests exercise selected platform-independent files, not the Windows GUI. The build command is repeatable but byte-identical reproduction of the earlier release has not been established. The existing icon.syso is a compiled resource retained from the original archive; its generation procedure is not supplied.
+Build the package directory so Go links `icon.syso`. The original icon generation procedure is unavailable. Older checkouts without fonts can import them with `./scripts/import-fonts.ps1 -Archive "C:\path\to\Barlow,Barlow_Condensed.zip"`.
+
+## Optional tests
+
+- On Windows, set `$env:LARP_TEST_LIVE_MIRROR = '1'` and run `go test -count=1 -run TestLiveMirror -v .` to simulate a GitHub outage, download a real mirror update into memory and check its checksum and executable path. Remove the variable afterward with `Remove-Item Env:LARP_TEST_LIVE_MIRROR`.
+- On Linux, run `bash scripts/test-portable.sh` for platform-independent tests. Windows interface testing is separate.
+
+See [validation](VALIDATION.md) and [publishing](PUBLISH.md).

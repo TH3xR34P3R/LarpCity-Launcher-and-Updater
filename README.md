@@ -4,7 +4,18 @@
 
 An independent, lightweight Windows x64 launcher and updater for Larpcity, written in Go. Designed around user trust, transparency, portability, performance and user control.
 
-[Download the latest release](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/releases) · [Larpcity website](https://larpcity.xyz/) · [Report an issue](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/issues)
+[Download the latest release](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/releases/latest) · [Larpcity website](https://larpcity.xyz/) · [Report an issue](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/issues)
+
+## Downloads
+
+| Windows x64 | Choose this for |
+| --- | --- |
+| [Standalone executable](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/releases/download/v2.6.20/LarpcityLauncherUpdater-v2.6.20.exe) | Updating an existing launcher |
+| [Portable ZIP](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/releases/download/v2.6.20/LarpcityLauncherUpdater-v2.6.20-portable.zip) | Setting up a new launcher folder with notices and instructions |
+| [Source ZIP](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/releases/download/v2.6.20/LarpcityLauncherUpdater-v2.6.20-source.zip) | Building the released version with its fonts |
+| [SHA-256 checksums](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/releases/download/v2.6.20/LarpcityLauncherUpdater-v2.6.20-SHA256.txt) | Verifying the three downloads above |
+
+[Release notes](RELEASE-v2.6.20.md) · [All releases](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/releases) · [Build from source](docs/BUILD.md)
 
 ## Features
 
@@ -38,7 +49,7 @@ An independent, lightweight Windows x64 launcher and updater for Larpcity, writt
 
 ## Getting started
 
-1. Download the executable or portable ZIP from [Releases](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/releases).
+1. Download the executable or portable ZIP from [Releases](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/releases/latest).
 2. Extract the portable ZIP to a writable folder if applicable.
 3. Run the launcher and select a backup directory outside the game installation.
 4. Select your existing Larpcity installation.

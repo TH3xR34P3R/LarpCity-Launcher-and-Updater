@@ -1,6 +1,6 @@
-# Larpcity Launcher & Updater v2.6.20 — Forgejo mirror fallback
+# Larpcity Launcher & Updater v2.6.20 — Forgejo Mirror Fallback
 
-Windows x64 · Synthwave Edition
+**Windows x64 · Synthwave Edition · Public Preview**
 
 The launcher can keep checking for updates and downloading builds while GitHub is unavailable. GitHub remains the primary source.
 

@@ -1,4 +1,8 @@
-# Larp Auto Updater v2.3.4 — migration preview
+# Historical development notes
+
+These snapshots describe earlier versions. For current instructions see the [user guide](USER-GUIDE.md) and [build guide](BUILD.md).
+
+## Larp Auto Updater v2.3.4 — migration preview
 Uses the new repository announced in issue 5667. Assumes a Gitea/Forgejo-compatible release API at https://git.larpcity.xyz/api/v1/repos/larpcity/larp/releases?limit=30 and the same Windows update ZIP naming and published SHA-256 convention as before. Live API and asset format could not be verified. Existing settings and save backup logic retained. Release IDs are namespaced to avoid collisions with old GitHub IDs; first check may offer an already installed release. Review before approving. No fallback to old GitHub. Missing checksum or unexpected asset URL refuses installation. Build: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags '-H windowsgui -s -w' -o LarpUpdater.exe *.go (build in directory containing icon.syso; explicit Go file build may omit icon). Windows runtime not tested.
 
 ## v2.3.5

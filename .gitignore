@@ -41,3 +41,8 @@ SaveBackups/
 BuildBackups/
 .env
 fonts/*.ttf
+!fonts/Barlow-Regular.ttf
+!fonts/Barlow-Medium.ttf
+!fonts/Barlow-SemiBold.ttf
+!fonts/Barlow-Bold.ttf
+!fonts/Barlow-Black.ttf

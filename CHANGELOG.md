@@ -1,3 +1,15 @@
+# Changelog
+
+## Published releases
+
+- [Larpcity Launcher & Updater v2.6.20 — Forgejo Mirror Fallback](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/releases/tag/v2.6.20)
+- [Larpcity Launcher & Updater v2.6.16 — Unified Synthwave Design](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/releases/tag/v2.6.16)
+- [Larpcity Launcher & Updater v2.6.15 — Configuration and Synthwave UI](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/releases/tag/v2.6.15)
+- [Larpcity Launcher & Updater v2.6.4 — Repository Migration and Game Lifecycle](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/releases/tag/v2.6.4)
+- [Larpcity Launcher & Updater v2.6.1 — Initial Public Preview](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/releases/tag/v2.6.1)
+
+## Development history
+
 ## v2.6.20 — Shared release tracking
 - Track installed and skipped builds by tag across both sources and use the normal approval preference for known versions.
 - Retry failed GitHub ZIP requests with the identical mirror tag, filename and original SHA-256.
@@ -60,7 +72,7 @@
 
 Section tabs, readable labels, fixed action bar, themed buttons and discard edits. Native value controls may remain light. Windows runtime validation pending.
 
-# Changelog
+
 ## v2.6.8 — configuration interface redesign
 - Section tabs and cyan headings, individual dark owner-drawn value selectors, search, scrollbar and mouse-wheel navigation.
 - Separate Save, Cancel, Advanced INI, Reset defaults and Discard edits. Reset only applies to documented literal default choices.
