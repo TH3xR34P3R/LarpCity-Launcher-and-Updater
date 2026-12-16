@@ -17,6 +17,16 @@ An independent, lightweight Windows x64 launcher and updater for Larpcity, writt
 
 [Release notes](RELEASE-v2.6.20.md) · [All releases](https://github.com/TH3xR34P3R/LarpCity-Launcher-and-Updater/releases) · [Build from source](docs/BUILD.md)
 
+## Screenshots
+
+[**Explore all 43 screenshots**](docs/SCREENSHOTS.md) · [Updates](docs/SCREENSHOTS.md#launcher-and-updates) · [Configuration](docs/SCREENSHOTS.md#configuration) · [Backups](docs/SCREENSHOTS.md#saves-and-storage) · [DLSS](docs/SCREENSHOTS.md#dlss-and-nexus)
+
+| Main launcher | Settings and controls |
+| --- | --- |
+| [![Launcher with update, launch, backup and maintenance tools](docs/screenshots/launcher.png)](docs/screenshots/launcher.png) | [![Settings editor with display mode choices](docs/screenshots/settings-list.png)](docs/screenshots/settings-list.png)<br>[![Controls editor with the mouse sensitivity slider](docs/screenshots/controls.png)](docs/screenshots/controls.png) |
+
+*Windows x64 · Synthwave Edition · v2.6.20. Captured with sample profiles and settings.*
+
 ## Features
 
 ### Launcher and update management
