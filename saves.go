@@ -328,7 +328,7 @@ var saveFailed bool
 
 func saveAction(restore bool) {
 	mu.Lock()
-	if busy || choosing || dest == "" || backupRoot == "" {
+	if busy || choosing || launchActive || dest == "" || backupRoot == "" {
 		mu.Unlock()
 		return
 	}

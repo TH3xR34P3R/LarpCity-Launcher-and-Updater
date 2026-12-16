@@ -33,3 +33,11 @@ storage.ini
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Launcher data and local font inputs
+DLSSBackups/
+LaunchScriptBackups/
+SaveBackups/
+BuildBackups/
+.env
+fonts/*.ttf

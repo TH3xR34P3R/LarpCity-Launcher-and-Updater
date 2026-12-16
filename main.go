@@ -5,14 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
+
 	"runtime"
 	"sort"
 	"strings"
@@ -62,14 +61,14 @@ type approvalRequest struct {
 	answer           chan int
 }
 
-func approve(target, key, tag string) (bool, error) {
+func approve(target, key, tag string, unverified bool) (bool, error) {
 	skip := versionFile(target) + ".skipped"
 	if b, _ := os.ReadFile(skip); string(b) == key {
 		logf("Skipped %s; waiting for another release", tag)
 		return false, nil
 	}
 	mu.Lock()
-	if !requireApproval {
+	if !requireApproval && !unverified {
 		mu.Unlock()
 		return true, nil
 	}
@@ -181,10 +180,13 @@ func notificationLabel() string {
 }
 
 var client = &http.Client{Timeout: 45 * time.Minute}
+var catalogClient = &http.Client{Timeout: 15 * time.Second}
+var releaseNotesURL = githubProvider.Notes
 var home string
 var mu sync.Mutex
 var status = "Ready"
 var busy bool
+var launchActive bool  // guarded by mu; independent of managed work
 var shuttingDown bool  // protected by mu
 var operation string   // protected by mu
 var exitAfterWork bool // UI thread only
@@ -207,28 +209,17 @@ func logf(f string, a ...interface{}) {
 	}
 }
 
-type Asset struct {
-	ID           int64
-	Name, Digest string
-	URL          string `json:"browser_download_url"`
-	Size         int64
-}
-type Release struct {
-	Tag        string `json:"tag_name"`
-	Body       string
-	Draft      bool
-	Prerelease bool      `json:"prerelease"`
-	Published  time.Time `json:"published_at"`
-	Assets     []Asset
-}
-
 func get(url string) (*http.Response, error) {
 	r, e := http.NewRequest("GET", url, nil)
 	if e != nil {
 		return nil, e
 	}
-	r.Header.Set("User-Agent", "LarpUpdater/2.4.6")
-	v, e := client.Do(r)
+	r.Header.Set("User-Agent", "LarpcityLauncherUpdater/2.6.20")
+	c := client
+	if url == githubProvider.API || url == forgejoProvider.API {
+		c = catalogClient
+	}
+	v, e := c.Do(r)
 	if e != nil {
 		return nil, e
 	}
@@ -317,16 +308,14 @@ func update(dest, backupRoot, channel string, manual bool, mode string) error {
 		return fmt.Errorf("Existing Larp installation not found")
 	}
 	logf("Checking LARPCITY releases (%s channel)...", channel)
-	r, e := get(larpcityReleaseAPI)
+	rs, provider, e := releaseCatalog(get)
 	if e != nil {
 		return e
 	}
-	var rs []Release
-	e = json.NewDecoder(r.Body).Decode(&rs)
-	r.Body.Close()
-	if e != nil {
-		return e
-	}
+	logf("Release provider: %s", provider.Name)
+	mu.Lock()
+	releaseNotesURL = provider.Notes
+	mu.Unlock()
 	var a Asset
 	var rel Release
 	if manual {
@@ -339,10 +328,10 @@ func update(dest, backupRoot, channel string, manual bool, mode string) error {
 				continue
 			}
 			for _, x := range v.Assets {
-				if !strings.HasSuffix(strings.ToLower(x.Name), "windows-full.zip") || x.ID == 0 {
+				if !strings.HasSuffix(strings.ToLower(x.Name), "windows-full.zip") || !provider.allows(x) {
 					continue
 				}
-				choices = append(choices, v.Tag+" ("+classify(v.Tag, v.Prerelease)+") — "+x.Name)
+				choices = append(choices, provider.buildLabel(v, x))
 				assets = append(assets, x)
 				releases = append(releases, v)
 				break
@@ -363,7 +352,7 @@ func update(dest, backupRoot, channel string, manual bool, mode string) error {
 				continue
 			}
 			for _, x := range v.Assets {
-				if strings.HasSuffix(strings.ToLower(x.Name), "windows-update.zip") && !strings.Contains(strings.ToLower(v.Tag), "amd") && !strings.Contains(strings.ToLower(v.Tag), "linux") {
+				if provider.allows(x) && strings.HasSuffix(strings.ToLower(x.Name), "windows-update.zip") && !strings.Contains(strings.ToLower(v.Tag), "amd") && !strings.Contains(strings.ToLower(v.Tag), "linux") {
 					a = x
 					rel = v
 					break
@@ -374,23 +363,37 @@ func update(dest, backupRoot, channel string, manual bool, mode string) error {
 	if a.ID == 0 {
 		return fmt.Errorf("No matching Windows update ZIP for %s channel on LARPCITY", channel)
 	}
-	key := fmt.Sprintf("larpcity:%d", a.ID)
+	key := releasePrefix + rel.Tag
 	old, _ := os.ReadFile(versionFile(dest))
-	if !manual && string(old) == key {
-		logf("Up to date: %s", rel.Tag)
+	previous := releaseKey(string(old), provider, rs)
+	if !manual && previous == key {
+		if previous != string(old) {
+			if err := os.WriteFile(versionFile(dest), []byte(key), 0600); err != nil {
+				return err
+			}
+		}
+		logf("Up to date: %s — %s", rel.Tag, provider.Name)
 		return nil
 	}
-	if b, _ := os.ReadFile(versionFile(dest) + ".skipped"); !manual && string(b) == key {
+	if b, _ := os.ReadFile(versionFile(dest) + ".skipped"); !manual && releaseKey(string(b), provider, rs) == key {
 		logf("Skipped %s; waiting for another release", rel.Tag)
 		return nil
 	}
 	if !manual {
-		notice(dest, key, rel.Tag)
+		notice(dest, key, rel.Tag+" — "+provider.Name)
 		if e := running(); e != nil {
 			return e
 		}
 		phase("Waiting for update approval")
-		allowed, err := approve(dest, key, rel.Tag)
+		label := rel.Tag + " — " + provider.Name
+		if provider == forgejoProvider {
+			label += " mirror (GitHub unavailable)"
+		}
+		unverified := !strings.HasPrefix(previous, releasePrefix)
+		if unverified {
+			label += ". The installed version is unknown. Check your version before installing"
+		}
+		allowed, err := approve(dest, key, label, unverified)
 		if err != nil {
 			return err
 		}
@@ -413,22 +416,11 @@ func update(dest, backupRoot, channel string, manual bool, mode string) error {
 	if e := running(); e != nil {
 		return e
 	}
-	digest := strings.TrimPrefix(strings.ToLower(a.Digest), "sha256:")
-	if len(digest) != 64 {
-		for _, line := range strings.Split(rel.Body, "\n") {
-			if strings.Contains(line, a.Name) {
-				m := regexp.MustCompile(`(?i)\b[0-9a-f]{64}\b`).FindString(line)
-				if m != "" {
-					digest = strings.ToLower(m)
-					break
-				}
-			}
-		}
+	digest, e := provider.checksum(rel, a, get)
+	if e != nil {
+		return e
 	}
-	if len(digest) != 64 {
-		return fmt.Errorf("No published SHA-256; update refused")
-	}
-	if !strings.HasPrefix(a.URL, "https://git.larpcity.xyz/larpcity/larp/releases/download/") {
+	if !provider.allows(a) {
 		return fmt.Errorf("Unexpected asset URL")
 	}
 	tmp, e := os.MkdirTemp(dest, ".larp-update-")
@@ -437,8 +429,19 @@ func update(dest, backupRoot, channel string, manual bool, mode string) error {
 	}
 	defer os.RemoveAll(tmp)
 	z := filepath.Join(tmp, "update.zip")
+	logf("Downloading %s from %s: %s", rel.Tag, provider.Name, a.URL)
 	phase("Downloading update")
-	r, e = get(a.URL)
+	r, e := get(a.URL)
+	if e != nil && provider == githubProvider {
+		logf("GitHub download failed (%v). Checking Forgejo for %s", e, a.Name)
+		a, e = mirrorAsset(rel.Tag, a.Name, get)
+		if e != nil {
+			return e
+		}
+		provider = forgejoProvider
+		logf("Downloading %s from %s: %s", rel.Tag, provider.Name, a.URL)
+		r, e = get(a.URL)
+	}
 	if e != nil {
 		return e
 	}
@@ -461,7 +464,7 @@ func update(dest, backupRoot, channel string, manual bool, mode string) error {
 			n += int64(k)
 			if a.Size > 0 {
 				mu.Lock()
-				status = fmt.Sprintf("Downloading %s: %d%%", rel.Tag, n*100/a.Size)
+				status = fmt.Sprintf("Downloading %s from %s: %d%%", rel.Tag, provider.Name, n*100/a.Size)
 				mu.Unlock()
 			}
 		}
@@ -605,7 +608,7 @@ func update(dest, backupRoot, channel string, manual bool, mode string) error {
 			return e
 		}
 	}
-	logf("Installed %s. Backup: %s", rel.Tag, backup)
+	logf("Installed %s — %s. Backup: %s", rel.Tag, provider.Name, backup)
 	phase("Finishing update and cache management")
 	afterCache(dest, mode, manual)
 	return nil
@@ -615,14 +618,15 @@ func start() {
 	target := dest
 	mu.Unlock()
 	if _, e := os.Stat(versionFile(target) + ".hold"); e == nil {
-		logf("Build pinned after manual selection. Click Check for updates to resume.")
+		b, _ := os.ReadFile(versionFile(target) + ".hold")
+		logf("Build pinned — %s. Click Check for updates to resume.", string(b))
 		return
 	}
 	startMode(false)
 }
 func startMode(manual bool) {
 	mu.Lock()
-	if shuttingDown || busy || choosing {
+	if shuttingDown || busy || choosing || launchActive {
 		mu.Unlock()
 		return
 	}
@@ -677,7 +681,7 @@ type browseInfo struct {
 
 func browse(isBackup bool) {
 	mu.Lock()
-	if busy || choosing {
+	if busy || choosing || launchActive {
 		mu.Unlock()
 		return
 	}
@@ -737,6 +741,7 @@ func browse(isBackup bool) {
 }
 
 var gdi = syscall.NewLazyDLL("gdi32.dll")
+var buttonFont, launchFont uintptr
 var darkBrush, buttonBrush, disabledBrush, pinkBrush, cyanBrush, uiFont, headingFont, sectionFont uintptr
 var sectionLabels = map[uintptr]bool{}
 var statusLabels = map[uintptr]bool{}
@@ -812,13 +817,13 @@ func wnd(h, m, w, l uintptr) uintptr {
 		}
 		return 0
 	case 0x138, 0x135:
-		gc("SetTextColor", w, 0x00f2e2e8)
-		gc("SetBkColor", w, 0x002b1a1d)
+		gc("SetTextColor", w, themeText)
+		gc("SetBkColor", w, themeBackground)
 		if sectionLabels[l] {
-			gc("SetTextColor", w, 0xe7d926)
+			gc("SetTextColor", w, themeCyan)
 		}
 		if statusLabels[l] {
-			gc("SetBkColor", w, 0x412328)
+			gc("SetBkColor", w, themeControl)
 			return buttonBrush
 		}
 		return darkBrush
@@ -827,6 +832,28 @@ func wnd(h, m, w, l uintptr) uintptr {
 			break
 		}
 		d := (*drawItem)(unsafe.Pointer(l))
+		if d.ID == 32 && d.Type == 5 {
+			drawBrandGradient(d.DC, d.Rect)
+			return 1
+		}
+		if d.ID == 31 && d.Type == 5 {
+			call("FillRect", d.DC, rp(&d.Rect), darkBrush)
+			saved := gc("SaveDC", d.DC)
+			gc("SelectObject", d.DC, subtitleFont)
+			gc("SetBkMode", d.DC, 1)
+			gc("SetTextColor", d.DC, themeSubtitle)
+			gc("SetTextCharacterExtra", d.DC, 2)
+			call("DrawTextW", d.DC, ptr("SYNTHWAVE EDITION | V2.6.20"), ^uintptr(0), rp(&d.Rect), 0x824)
+			if saved != 0 {
+				gc("RestoreDC", d.DC, saved)
+			}
+			return 1
+		}
+		if d.ID == 30 && d.Type == 5 {
+			call("FillRect", d.DC, rp(&d.Rect), darkBrush)
+			drawGradientTrack(d.DC, d.Rect, int(d.Rect.Right-d.Rect.Left))
+			return 1
+		}
 		if d.Window == progressBar && progressBar != 0 {
 			drawTaskGradient(d.DC, d.Rect, taskPercent)
 			return 1
@@ -835,23 +862,27 @@ func wnd(h, m, w, l uintptr) uintptr {
 			break
 		}
 		brush := buttonBrush
-		color := uintptr(0x00f2e2e8)
+		color := uintptr(themeText)
 		if d.ID == 1 || d.ID == 20 || d.ID == 21 {
 			brush = pinkBrush
-			color = 0x2b1a1d
+			color = themeInk
 			if d.ID == 21 {
 				brush = cyanBrush
 			}
 		}
 		if d.State&4 != 0 {
 			brush = disabledBrush
-			color = 0x00888888
+			color = themeMuted
 		}
-		call("FillRect", d.DC, uintptr(unsafe.Pointer(&d.Rect)), brush)
+		roundedFill(d.DC, d.Rect, brush)
 		if d.State&1 != 0 {
 			call("FrameRect", d.DC, uintptr(unsafe.Pointer(&d.Rect)), darkBrush)
 		}
-		gc("SelectObject", d.DC, uiFont)
+		font := buttonFont
+		if d.ID == 20 || d.ID == 21 {
+			font = launchFont
+		}
+		gc("SelectObject", d.DC, font)
 		gc("SetBkMode", d.DC, 1)
 		gc("SetTextColor", d.DC, color)
 		var buf [256]uint16
@@ -863,7 +894,7 @@ func wnd(h, m, w, l uintptr) uintptr {
 			r.Top += 3
 			r.Right -= 3
 			r.Bottom -= 3
-			call("DrawFocusRect", d.DC, uintptr(unsafe.Pointer(&r)))
+			themedFocus(d.DC, r, color)
 		}
 		return 1
 	case 0x111:
@@ -895,7 +926,7 @@ func wnd(h, m, w, l uintptr) uintptr {
 			saveAction(true)
 		case 16:
 			mu.Lock()
-			if busy || choosing {
+			if busy || choosing || launchActive {
 				mu.Unlock()
 				return 0
 			}
@@ -919,7 +950,14 @@ func wnd(h, m, w, l uintptr) uintptr {
 		case 15:
 			startMode(true)
 		case 1:
-			os.Remove(versionFile(dest) + ".hold")
+			marker := versionFile(dest)
+			if tag, err := os.ReadFile(marker + ".hold"); err == nil && len(tag) > 0 {
+				if err := os.WriteFile(marker, []byte(releasePrefix+string(tag)), 0600); err != nil {
+					logf("Cannot resume updates: %v", err)
+					return 0
+				}
+			}
+			os.Remove(marker + ".hold")
 			start()
 		case 2:
 			themedMessage(hwnd, ptr("Automatic startup is disabled in portable mode. Use an explicit command line with --backup-folder if needed."), ptr("Portable mode"), 0x40)
@@ -951,7 +989,7 @@ func wnd(h, m, w, l uintptr) uintptr {
 			call("InvalidateRect", notifyButton, 0, 1)
 		case 14:
 			mu.Lock()
-			if busy || choosing {
+			if busy || choosing || launchActive {
 				mu.Unlock()
 				return 0
 			}
@@ -983,10 +1021,13 @@ func wnd(h, m, w, l uintptr) uintptr {
 			call("SetWindowTextW", closeButton, ptr(closeLabel()))
 			call("InvalidateRect", closeButton, 0, 1)
 		case 10:
-			go func() { exec.Command("explorer", larpcityReleaseNotes).Start() }()
+			mu.Lock()
+			notes := releaseNotesURL
+			mu.Unlock()
+			go func() { exec.Command("explorer", notes).Start() }()
 		case 9:
 			mu.Lock()
-			if busy || choosing {
+			if busy || choosing || launchActive {
 				mu.Unlock()
 				return 0
 			}
@@ -1055,7 +1096,8 @@ func wnd(h, m, w, l uintptr) uintptr {
 		if !hidden {
 			nexusResult, nexusPath = "", ""
 		}
-		b := busy || choosing
+		b := busy || choosing || launchActive
+		gameLaunching := launchActive
 		op := operation
 		configured := dest != "" && backupRoot != ""
 		hasBackup := backupRoot != ""
@@ -1089,7 +1131,9 @@ func wnd(h, m, w, l uintptr) uintptr {
 		}
 		call("SetWindowTextW", label, ptr(s))
 		ps, percent, active := cacheDisplay()
-		if !active && b && op != "" {
+		if gameLaunching {
+			ps = "Game session active — conflicting operations paused"
+		} else if !active && b && op != "" {
 			ps = "Current task: " + op + " (cancellation unavailable)"
 		}
 		call("SetWindowTextW", progressLabel, ptr(ps))
@@ -1098,6 +1142,9 @@ func wnd(h, m, w, l uintptr) uintptr {
 			call("InvalidateRect", progressBar, 0, 0)
 		}
 		caption, cancellable := taskButtonState(b, op)
+		if gameLaunching {
+			caption, cancellable = "Game running", false
+		}
 		call("SetWindowTextW", cancelButton, ptr(caption))
 		ce := uintptr(0)
 		if cancellable {
@@ -1138,7 +1185,7 @@ func wnd(h, m, w, l uintptr) uintptr {
 		if req != nil && exitAfterWork {
 			req.answer <- 0
 		} else if req != nil {
-			result := themedMessage(h, ptr("Release "+req.tag+" is available.\n\nYes: Install update\nNo: Skip this release\nCancel: Remind me in 30 minutes"), ptr("Larpcity update approval"), 0x00040223)
+			result := themedMessage(h, ptr("Available update: "+req.tag+".\n\nYes: Install update\nNo: Skip this release\nCancel: Remind me in 30 minutes"), ptr("Larpcity update approval"), 0x00040223)
 			decision := 0
 			if result == 6 {
 				decision = 1
@@ -1160,6 +1207,7 @@ func wnd(h, m, w, l uintptr) uintptr {
 		if modalActive {
 			return 0
 		}
+		logf("Main window received WM_CLOSE")
 		mu.Lock()
 		b := busy || choosing
 		op := operation
@@ -1220,6 +1268,7 @@ func wnd(h, m, w, l uintptr) uintptr {
 		}
 		return 0
 	case 2:
+		logf("Main window destroyed (WM_DESTROY)")
 		if trayAdded {
 			tray(2, "")
 		}
@@ -1320,17 +1369,16 @@ func runMain() {
 	}
 	inst, _, _ := kernel.NewProc("GetModuleHandleW").Call(0)
 	name := ptr("LarpUpdaterWindow")
-	darkBrush = gc("CreateSolidBrush", 0x002b1a1d)
-	buttonBrush = gc("CreateSolidBrush", 0x00412328)
-	disabledBrush = gc("CreateSolidBrush", 0x00302025)
-	pinkBrush = gc("CreateSolidBrush", 0x8c39ff)
-	cyanBrush = gc("CreateSolidBrush", 0xe7d926)
-	uiFont = gc("CreateFontW", ^uintptr(15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, ptr("Segoe UI"))
-	headingFont = gc("CreateFontW", ^uintptr(23), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, ptr("Segoe UI"))
+	darkBrush = gc("CreateSolidBrush", themeBackground)
+	buttonBrush = gc("CreateSolidBrush", themeControl)
+	disabledBrush = gc("CreateSolidBrush", themeDisabled)
+	pinkBrush = gc("CreateSolidBrush", themePink)
+	cyanBrush = gc("CreateSolidBrush", themeCyan)
+	defer loadTypography()()
 	c := wc{Proc: syscall.NewCallback(wnd), Instance: inst, Icon: appIcon(), Background: darkBrush, Name: name, Cursor: call("LoadCursorW", 0, 32512)}
 	call("RegisterClassW", uintptr(unsafe.Pointer(&c)))
-	x, y := startupPosition(730, 974)
-	hwnd = call("CreateWindowExW", 0, name, ptr("Larpcity Launcher & Updater v2.6.1"), 0x10CA0000, x, y, 730, 974, 0, 0, inst, 0)
+	x, y := startupPosition(730, 1100)
+	hwnd = call("CreateWindowExW", 0, name, ptr("Larpcity Launcher & Updater v2.6.20"), 0x10CA0000, x, y, 730, 1100, 0, 0, inst, 0)
 	dwm := syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
 	if dwm.Find() == nil {
 		on := uint32(1)
@@ -1339,6 +1387,7 @@ func runMain() {
 			dwm.Call(hwnd, 19, uintptr(unsafe.Pointer(&on)), 4)
 		}
 	}
+	darkWindow(hwnd)
 	child := func(class, text string, x, y, w, h, id uintptr) uintptr {
 		style := uintptr(0x50000000)
 		if class == "STATIC" {
@@ -1351,59 +1400,58 @@ func runMain() {
 		call("SendMessageW", c, 0x30, uiFont, 1)
 		return c
 	}
-	sectionFont = gc("CreateFontW", ^uintptr(13), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, ptr("Segoe UI"))
 	section := func(text string, y uintptr) {
 		c := child("STATIC", text, 24, y, 658, 19, 0)
 		sectionLabels[c] = true
 		call("SendMessageW", c, 0x30, sectionFont, 1)
 	}
-	heading := child("STATIC", "Larpcity Launcher & Updater", 24, 14, 658, 34, 0)
-	call("SendMessageW", heading, 0x30, headingFont, 1)
-	child("STATIC", "Synthwave Edition  |  v2.6.1", 24, 48, 290, 22, 0)
-	child("BUTTON", "Manage DLSS 5", 316, 42, 164, 30, 28)
-	child("BUTTON", "Larpcity Release Notes", 490, 42, 192, 30, 10)
-	section("LARPCITY UPDATE MANAGEMENT", 82)
-	label = child("STATIC", "Ready", 24, 104, 658, 46, 0)
+	call("CreateWindowExW", 0, ptr("STATIC"), ptr("LARPCITY LAUNCHER & UPDATER"), 0x5000000D, 24, 12, 658, 52, hwnd, 32, inst, 0)
+	call("CreateWindowExW", 0, ptr("STATIC"), ptr("SYNTHWAVE EDITION | V2.6.20"), 0x5000000D, 24, 66, 658, 32, hwnd, 31, inst, 0)
+	call("CreateWindowExW", 0, ptr("STATIC"), ptr(""), 0x5000000D, 24, 112, 658, 4, hwnd, 30, inst, 0)
+	section("LARPCITY UPDATE MANAGEMENT", 140)
+	label = child("STATIC", "Ready", 24, 162, 658, 46, 0)
 	statusLabels[label] = true
-	child("BUTTON", "Check for updates", 24, 156, 326, 36, 1)
-	child("BUTTON", "Select build / downgrade", 360, 156, 322, 36, 15)
-	channelButton = child("BUTTON", channelLabel(), 24, 198, 658, 30, 14)
-	section("GAME LAUNCHER", 240)
-	child("BUTTON", "Launch Series S", 24, 262, 326, 48, 20)
-	child("BUTTON", "Launch Series X", 360, 262, 322, 48, 21)
-	section("GAME CONFIGURATION", 322)
-	child("BUTTON", "Settings", 24, 344, 212, 36, 22)
-	child("BUTTON", "Controls", 246, 344, 212, 36, 23)
-	child("BUTTON", "Options", 468, 344, 214, 36, 24)
-	child("BUTTON", "Edit launch.ps1", 24, 384, 212, 32, 25)
-	child("BUTTON", "Back up script", 246, 384, 212, 32, 26)
-	child("BUTTON", "Restore script...", 468, 384, 214, 32, 27)
-	section("SHADER CACHE MANAGEMENT", 426)
-	cacheButton = child("BUTTON", cacheLabel(), 24, 448, 658, 32, 16)
-	child("BUTTON", "Index shader caches", 24, 486, 326, 34, 17)
-	child("BUTTON", "Clean shader caches now", 360, 486, 322, 34, 18)
-	section("TASK MANAGEMENT", 526)
-	progressLabel = child("STATIC", "Task progress: idle", 24, 548, 658, 43, 0)
-	progressBar = call("CreateWindowExW", 0, ptr("STATIC"), ptr(""), 0x5000000D, 24, 603, 480, 18, hwnd, 29, inst, 0)
-	cancelButton = child("BUTTON", "No active task", 514, 595, 168, 34, 19)
-	section("SAVE GAME MANAGEMENT", 625)
-	child("BUTTON", "Back up saves", 24, 647, 212, 34, 11)
-	child("BUTTON", "Restore saves...", 246, 647, 212, 34, 12)
-	child("BUTTON", "Open backup folder", 468, 647, 214, 34, 7)
-	section("INSTALLATION & BACKUP LOCATIONS", 693)
-	child("STATIC", "Installation", 24, 717, 110, 24, 0)
-	destLabel = child("STATIC", dest, 140, 717, 420, 30, 0)
-	child("BUTTON", "Browse...", 570, 713, 112, 30, 5)
-	child("STATIC", "Backup folder", 24, 753, 110, 24, 0)
-	backupLabel = child("STATIC", backupRoot, 140, 753, 420, 30, 0)
-	child("BUTTON", "Browse...", 570, 749, 112, 30, 6)
-	section("PREFERENCES & TOOLS", 789)
-	approvalButton = child("BUTTON", approvalLabel(), 24, 811, 326, 30, 9)
-	notifyButton = child("BUTTON", notificationLabel(), 360, 811, 322, 30, 8)
-	closeButton = child("BUTTON", closeLabel(), 24, 847, 682, 30, 13)
-	child("BUTTON", "Portable startup info", 24, 883, 212, 30, 2)
-	child("BUTTON", "Remove old startup", 246, 883, 212, 30, 3)
-	child("BUTTON", "Open logs", 468, 883, 214, 30, 4)
+	child("BUTTON", "Check for updates", 24, 214, 326, 36, 1)
+	child("BUTTON", "Select build / downgrade", 360, 214, 322, 36, 15)
+	channelButton = child("BUTTON", channelLabel(), 24, 256, 658, 30, 14)
+	section("GAME LAUNCHER", 298)
+	child("BUTTON", "Launch Series S", 24, 320, 326, 48, 20)
+	child("BUTTON", "Launch Series X", 360, 320, 322, 48, 21)
+	section("GAME CONFIGURATION", 380)
+	child("BUTTON", "Settings", 24, 402, 212, 36, 22)
+	child("BUTTON", "Controls", 246, 402, 212, 36, 23)
+	child("BUTTON", "Options", 468, 402, 214, 36, 24)
+	child("BUTTON", "Edit launch.ps1", 24, 442, 212, 32, 25)
+	child("BUTTON", "Back up script", 246, 442, 212, 32, 26)
+	child("BUTTON", "Restore script...", 468, 442, 214, 32, 27)
+	section("SHADER CACHE MANAGEMENT", 484)
+	cacheButton = child("BUTTON", cacheLabel(), 24, 506, 658, 32, 16)
+	child("BUTTON", "Index shader caches", 24, 544, 326, 34, 17)
+	child("BUTTON", "Clean shader caches now", 360, 544, 322, 34, 18)
+	section("TASK MANAGEMENT", 584)
+	progressLabel = child("STATIC", "Task progress: idle", 24, 606, 658, 76, 0)
+	progressBar = call("CreateWindowExW", 0, ptr("STATIC"), ptr(""), 0x5000000D, 24, 690, 480, 18, hwnd, 29, inst, 0)
+	cancelButton = child("BUTTON", "No active task", 514, 682, 168, 34, 19)
+	section("SAVE GAME MANAGEMENT", 723)
+	child("BUTTON", "Back up saves", 24, 745, 212, 34, 11)
+	child("BUTTON", "Restore saves...", 246, 745, 212, 34, 12)
+	child("BUTTON", "Open backup folder", 468, 745, 214, 34, 7)
+	section("INSTALLATION & BACKUP LOCATIONS", 791)
+	child("STATIC", "Installation", 24, 815, 110, 24, 0)
+	destLabel = child("STATIC", dest, 140, 815, 420, 30, 0)
+	child("BUTTON", "Browse...", 570, 811, 112, 30, 5)
+	child("STATIC", "Backup folder", 24, 851, 110, 24, 0)
+	backupLabel = child("STATIC", backupRoot, 140, 851, 420, 30, 0)
+	child("BUTTON", "Browse...", 570, 847, 112, 30, 6)
+	section("PREFERENCES & TOOLS", 887)
+	approvalButton = child("BUTTON", approvalLabel(), 24, 909, 326, 30, 9)
+	notifyButton = child("BUTTON", notificationLabel(), 360, 909, 322, 30, 8)
+	closeButton = child("BUTTON", closeLabel(), 24, 945, 658, 30, 13)
+	child("BUTTON", "Portable startup info", 24, 981, 212, 30, 2)
+	child("BUTTON", "Remove old startup", 246, 981, 212, 30, 3)
+	child("BUTTON", "Open logs", 468, 981, 214, 30, 4)
+	child("BUTTON", "Manage DLSS 5", 24, 1017, 326, 30, 28)
+	child("BUTTON", "Larpcity Release Notes", 360, 1017, 322, 30, 10)
 	call("EnableWindow", cancelButton, 0)
 	taskbarCreated = call("RegisterWindowMessageW", ptr("TaskbarCreated"))
 	trayAdded = tray(0, "")
@@ -1414,6 +1462,7 @@ func runMain() {
 	if backupRoot == "" {
 		call("EnableWindow", call("GetDlgItem", hwnd, 7), 0)
 	}
+	logf("Launcher started: PID %d, v2.6.20", os.Getpid())
 	call("SetTimer", hwnd, 1, 500, 0)
 	call("SetTimer", hwnd, 2, 1800000, 0)
 	start()
@@ -1421,6 +1470,7 @@ func runMain() {
 	for {
 		r := call("GetMessageW", uintptr(unsafe.Pointer(&msg[0])), 0, 0, 0)
 		if int32(r) <= 0 {
+			logf("Main message loop ended: GetMessage result %d; launcher PID %d", int32(r), os.Getpid())
 			break
 		}
 		call("TranslateMessage", uintptr(unsafe.Pointer(&msg[0])))

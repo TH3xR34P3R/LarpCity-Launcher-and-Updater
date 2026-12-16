@@ -1,11 +1,14 @@
 package main
 
-const larpcityReleaseNotes = "https://git.larpcity.xyz/larpcity/larp/releases"
-const larpcityReleaseAPI = "https://git.larpcity.xyz/api/v1/repos/larpcity/larp/releases?limit=30"
-
 func gradientColor(x, width int) uint32 {
+	return interpolateGradient(x, width, [3]int{34, 227, 240}, [3]int{150, 112, 255}, [3]int{255, 61, 139})
+}
+func sunsetColor(x, width int) uint32 {
+	return interpolateGradient(x, width, [3]int{255, 240, 122}, [3]int{255, 179, 71}, [3]int{255, 61, 139})
+}
+func interpolateGradient(x, width int, start, middle, end [3]int) uint32 {
 	if width <= 1 {
-		return 0xe7d926
+		return uint32(start[0]) | uint32(start[1])<<8 | uint32(start[2])<<16
 	}
 	if x < 0 {
 		x = 0
@@ -14,10 +17,10 @@ func gradientColor(x, width int) uint32 {
 		x = width - 1
 	}
 	t := float64(x) * 2 / float64(width-1)
-	a, b := [3]int{38, 217, 231}, [3]int{132, 112, 255}
+	a, b := start, middle
 	if t >= 1 {
 		t--
-		a, b = b, [3]int{255, 57, 140}
+		a, b = b, end
 	}
 	var c uint32
 	for i := 0; i < 3; i++ {

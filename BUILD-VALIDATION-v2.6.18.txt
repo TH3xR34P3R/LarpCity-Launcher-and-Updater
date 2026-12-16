@@ -1,0 +1,1 @@
+Windows amd64 cross-build and existing portable regression tests passed. Native Windows launch/exit/crash behaviour not tested. Original cause not confirmed. Barlow faces recovered locally from supplied baseline executable for build; raw fonts excluded from source archive.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -19,7 +20,7 @@ func toolError(e error) {
 func beginTool(name string) (string, error) {
 	mu.Lock()
 	defer mu.Unlock()
-	if busy || choosing || dest == "" {
+	if busy || choosing || launchActive || dest == "" {
 		return "", fmt.Errorf("Select an installation and wait for current operations to finish")
 	}
 	if e := running(); e != nil {
@@ -31,39 +32,88 @@ func beginTool(name string) (string, error) {
 }
 func endTool() { mu.Lock(); busy = false; mu.Unlock() }
 func launchProfile(script string) {
-	root, e := beginTool("Game launcher")
+	mu.Lock()
+	if shuttingDown || busy || choosing || launchActive || dest == "" {
+		mu.Unlock()
+		toolError(fmt.Errorf("Select an installation and wait for current operations to finish"))
+		return
+	}
+	root := dest
+	if e := running(); e != nil {
+		mu.Unlock()
+		toolError(e)
+		return
+	}
+	launchActive = true
+	mu.Unlock()
+	release := func() { mu.Lock(); launchActive = false; mu.Unlock() }
+	if e := safe(root, script); e != nil {
+		release()
+		toolError(e)
+		return
+	}
+	i, e := os.Stat(filepath.Join(root, script))
+	if e != nil || !i.Mode().IsRegular() {
+		release()
+		toolError(fmt.Errorf("Cannot open launcher %s: %v", script, e))
+		return
+	}
+	// Give the script its own process group and no inherited console. Try
+	// breaking away from a hosting job first, where Windows permits it.
+	f, e := os.OpenFile(filepath.Join(home, "game-launch.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if e != nil {
+		release()
 		toolError(e)
 		return
 	}
-	if e = safe(root, script); e == nil {
-		var i os.FileInfo
-		i, e = os.Stat(filepath.Join(root, script))
-		if e == nil && !i.Mode().IsRegular() {
-			e = fmt.Errorf("Launcher is not a regular file")
-		}
+	fmt.Fprintf(f, "\n%s Starting %s; launcher PID %d\n", time.Now().Format(time.RFC3339), script, os.Getpid())
+	makeCommand := func(flags uint32) *exec.Cmd {
+		cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/d", "/c", script)
+		cmd.Dir = root
+		cmd.Stdout, cmd.Stderr = f, f
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags, HideWindow: true}
+		return cmd
+	}
+	const detachedGroup = 0x00000008 | 0x00000200  // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+	cmd := makeCommand(detachedGroup | 0x01000000) // CREATE_BREAKAWAY_FROM_JOB
+	e = cmd.Start()
+	if e != nil && (errors.Is(e, syscall.ERROR_ACCESS_DENIED) || errors.Is(e, syscall.Errno(87))) {
+		fmt.Fprintf(f, "Job breakaway unavailable: %v; retrying detached group\n", e)
+		cmd = makeCommand(detachedGroup)
+		e = cmd.Start()
 	}
 	if e != nil {
-		endTool()
+		f.Close()
+		release()
 		toolError(e)
 		return
 	}
-	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/d", "/c", script)
-	cmd.Dir = root
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x10}
-	if e = cmd.Start(); e != nil {
-		endTool()
-		toolError(e)
-		return
-	}
-	logf("Started %s; update operations paused until launcher exits", script)
+	logf("Started %s (CMD PID %d); detached game process group", script, cmd.Process.Pid)
 	go func() {
-		defer endTool()
-		if e := cmd.Wait(); e != nil {
-			logf("Launcher exited: %v", e)
+		defer release()
+		e := cmd.Wait()
+		code := -1
+		if cmd.ProcessState != nil {
+			code = cmd.ProcessState.ExitCode()
 		}
-		logf("Launcher closed")
+		fmt.Fprintf(f, "\n%s CMD exit code %d; error: %v\n", time.Now().Format(time.RFC3339), code, e)
+		f.Close()
+		// A script may return before the game starts. Require several clear
+		// observations before releasing the guard, including after game exit.
+		clear := 0
+		for clear < 3 {
+			if running() == nil {
+				clear++
+			} else {
+				clear = 0
+			}
+			if clear < 3 {
+				time.Sleep(time.Second)
+			}
+		}
+		logf("Game session ended: %s, CMD exit code %d; launcher remains ready (PID %d)", script, code, os.Getpid())
 	}()
+
 }
 
 var editWindow, editField uintptr
@@ -86,15 +136,15 @@ func editProc(h, m, w, l uintptr) uintptr {
 		return 0
 	case 0x2b:
 		d := (*drawItem)(unsafe.Pointer(l))
-		bg, fg := uintptr(0x412328), uintptr(0xf2e2e8)
+		bg, fg := uintptr(themeControl), uintptr(themeText)
 		if d.ID == 1 {
-			bg, fg = 0x8c39ff, 0x2b1a1d
+			bg, fg = themePink, themeInk
 		}
 		if d.State&1 != 0 {
-			bg, fg = 0x76516a, 0xf2e2e8
+			bg, fg = themeSelected, themeText
 		}
-		fillRect(d.DC, d.Rect, bg)
-		gc("SelectObject", d.DC, uiFont)
+		roundedColor(d.DC, d.Rect, bg)
+		gc("SelectObject", d.DC, buttonFont)
 		gc("SetBkMode", d.DC, 1)
 		gc("SetTextColor", d.DC, fg)
 		var buf [256]uint16
@@ -110,8 +160,8 @@ func editProc(h, m, w, l uintptr) uintptr {
 		}
 		return 1
 	case 0x133, 0x138:
-		gc("SetTextColor", w, 0xf2e2e8)
-		gc("SetBkColor", w, 0x2b1a1d)
+		gc("SetTextColor", w, themeText)
+		gc("SetBkColor", w, themeBackground)
 		return darkBrush
 	}
 	return call("DefWindowProcW", h, m, w, l)
@@ -128,6 +178,7 @@ func editText(title, body string) (string, bool) {
 	if editWindow == 0 {
 		return "", false
 	}
+	darkWindow(editWindow)
 	child := func(class, txt string, style, x, y, w, h, id uintptr) uintptr {
 		v := call("CreateWindowExW", 0, ptr(class), ptr(txt), style, x, y, w, h, editWindow, id, inst, 0)
 		call("SendMessageW", v, 0x30, uiFont, 1)
@@ -173,6 +224,22 @@ func editConfig(rel string) {
 		return
 	}
 	defer endTool()
+	if rel == "data/settings.ini" {
+		choices, err := settingsCandidates(root, safe)
+		if err != nil {
+			toolError(err)
+			return
+		}
+		idx := 0
+		if len(choices) > 1 {
+			r := themedDialog(hwnd, ptr("Multiple settings profiles found. Select the profile you want to edit."), ptr("Select settings profile"), 0x34, choices)
+			if r < 1000 || int(r-1000) >= len(choices) {
+				return
+			}
+			idx = int(r - 1000)
+		}
+		rel = choices[idx]
+	}
 	if e = safe(root, rel); e != nil {
 		toolError(e)
 		return
@@ -193,7 +260,19 @@ func editConfig(rel string) {
 		toolError(fmt.Errorf("Unsupported text encoding or size"))
 		return
 	}
-	out, ok := editText(rel, string(old))
+	var out string
+	var ok bool
+	if filepath.Ext(rel) == ".ini" {
+		template := ""
+		if rel == "controls.ini" && safe(root, "controls.example.ini") == nil {
+			if b, err := os.ReadFile(filepath.Join(root, "controls.example.ini")); err == nil && len(b) <= 1048576 && utf8.Valid(b) {
+				template = string(b)
+			}
+		}
+		out, ok = structuredConfig(rel, string(old), template)
+	} else {
+		out, ok = editText(rel, string(old))
+	}
 	if !ok {
 		return
 	}
@@ -217,8 +296,12 @@ func editConfig(rel string) {
 		}
 	}
 	if exists && rel != launchScript {
-		dir := filepath.Join(home, "ConfigurationBackups", filepath.Base(rel))
-		if e = safe(home, filepath.Join("ConfigurationBackups", filepath.Base(rel))); e != nil {
+		backupRel := filepath.Join("ConfigurationBackups", filepath.Base(rel))
+		if filepath.Base(rel) == "settings.ini" && filepath.Dir(rel) != "data" {
+			backupRel = filepath.Join("ConfigurationBackups", "settings.ini", filepath.Base(filepath.Dir(rel)))
+		}
+		dir := filepath.Join(home, backupRel)
+		if e = safe(home, backupRel); e != nil {
 			toolError(e)
 			return
 		}

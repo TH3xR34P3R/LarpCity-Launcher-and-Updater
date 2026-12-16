@@ -1,6 +1,6 @@
 # Larpcity Launcher & Updater
 
-**v2.6.15 — Configuration & Synthwave UI Update | Public Preview**
+**v2.6.20 — Forgejo Mirror Fallback | Public Preview**
 
 An independent, lightweight Windows x64 launcher and updater for Larpcity, written in Go. Designed around user trust, transparency, portability, performance and user control.
 
@@ -9,7 +9,7 @@ An independent, lightweight Windows x64 launcher and updater for Larpcity, writt
 ## Features
 
 ### Launcher and update management
-- GitHub primary release provider, with read-only Forgejo fallback when the primary catalogue is unavailable.
+- GitHub primary release provider, with Forgejo mirror downloads when the primary catalogue is unavailable.
 - Stable, Release Candidate and Test channels, provider identification and manual full-build selection.
 - Build pinning, update approval and installation backups.
 - Series S and Series X launch options using the original CMD scripts, with independent game-session tracking.
@@ -49,7 +49,7 @@ No installer or automatic startup registration is required. To upgrade, fully ex
 
 ## Release providers and game lifecycle
 
-GitHub is the primary provider. Forgejo is queried when GitHub catalogue retrieval fails; mirror installations are paused because release identity cannot be independently established. Existing Forgejo or unknown installation records require manual full-build selection and confirmation before automatic updates resume. Manual selection pins the build until Check for updates is clicked.
+GitHub is the primary provider. If its catalog fails or is empty, the launcher uses Forgejo. If a GitHub ZIP request fails, the launcher retries the same tag and filename on Forgejo and verifies the original SHA-256. Both sources share installed and skipped release tags. When an older asset ID cannot be matched to a version, the launcher asks before updating. Manual selection pins the build until Check for updates is clicked.
 
 Series S/X execute the original CMD scripts without an interactive console. Output and exit codes are recorded in `game-launch.log` within the selected updater data directory. Interactive custom scripts are not supported in this mode. Game sessions block conflicting operations but do not schedule launcher shutdown.
 
@@ -79,7 +79,7 @@ No launcher telemetry or tracking is intended. Third-party utilities have their 
 - Build installation overlays files and may leave obsolete files. Downgrades may be incompatible with saves.
 - Cache hashes do not establish engine compatibility. Only cache operations support cancellation.
 - Experimental graphics components are not official DLSS 5 support.
-- Forgejo installations remain disabled pending reliable cross-provider verification. Larpcity Neo integration is deferred until a proper stable release is available.
+- Larpcity Neo integration is deferred until a proper stable release is available.
 
 ## Licence
 

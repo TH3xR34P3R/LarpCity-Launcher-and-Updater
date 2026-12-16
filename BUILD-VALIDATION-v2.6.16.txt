@@ -1,0 +1,5 @@
+Windows amd64 build: passed
+Portable tests: passed
+Native Windows visual test: pending
+
+v2.6.16: Windows amd64 cross-build and portable regression suite passed. Sunset gradient endpoints and midpoint covered by tests. Native Windows rendering, clipping, DPI and interaction verification pending.

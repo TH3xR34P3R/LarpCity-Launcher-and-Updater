@@ -1,0 +1,2 @@
+# Design references
+LarpCity (https://larpcity.xyz/) is the primary visual reference. GTA VI (https://www.rockstargames.com/VI) is a secondary aesthetic reference only. The launcher independently implements its palette, gradients and native controls. No saved website HTML, CSS, JavaScript, Rockstar fonts or promotional artwork are included. Preview 10 is the user-approved visual baseline; this does not imply endorsement by either project.

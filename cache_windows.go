@@ -49,7 +49,7 @@ func afterCache(root, mode string, manual bool) {
 }
 func cacheAction(clean bool) {
 	mu.Lock()
-	if busy || choosing {
+	if busy || choosing || launchActive {
 		mu.Unlock()
 		return
 	}
